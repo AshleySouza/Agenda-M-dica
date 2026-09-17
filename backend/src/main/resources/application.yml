@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: saude-conecta-api
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/saude_conecta}
+    username: ${SPRING_DATASOURCE_USERNAME:saude}
+    password: ${SPRING_DATASOURCE_PASSWORD:saude_dev}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+server:
+  port: 8080
