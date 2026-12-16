@@ -4,7 +4,7 @@
  * Os dados ficam no localStorage e são recriados a cada novo dia,
  * seguindo as mesmas regras do backend e de backend/src/main/resources/demo/dados.sql.
  */
-import type { Appointment, AppointmentStatus, NewAppointment, NewPatient, NewReferral, Patient, Priority, Professional, Referral, ReferralStatus, Specialty } from './types'
+import type { Appointment, AppointmentStatus, DemoAccess, NewAppointment, NewPatient, NewReferral, Patient, Priority, Professional, Referral, ReferralStatus, Specialty, User } from './types'
 import { addDays, toIso, today } from './lib/dates'
 
 type StoredPatient = { id: string; name: string; cpf: string; birthDate: string; phone: string }
@@ -200,7 +200,32 @@ function toReferral(db: Db, r: StoredReferral): Referral {
   return { id: r.id, patient: patient(db, r.patientId).name, from: specialtyName(db, r.fromId), to: specialtyName(db, r.toId), priority: r.priority, status: r.status, reason: r.reason, createdAt: r.createdAt, updatedAt: r.updatedAt }
 }
 
+/*
+ * Login simulado: só reproduz a tela. Não protege nada, porque tudo aqui roda no navegador
+ * e os dados são fictícios. O login de verdade é o do backend.
+ */
+const SESSION = 'saude-conecta-demo-session'
+const access: DemoAccess = { username: 'admin', password: 'saude123' }
+const user: User = { username: 'admin', name: 'Marina Costa', jobTitle: 'Administração' }
+let loggedIn = false
+
+function setLoggedIn(value: boolean) {
+  loggedIn = value
+  try { if (value) sessionStorage.setItem(SESSION, '1'); else sessionStorage.removeItem(SESSION) } catch { /* segue só em memória */ }
+}
+function isLoggedIn() {
+  try { return loggedIn || sessionStorage.getItem(SESSION) === '1' } catch { return loggedIn }
+}
+
 export const demoApi = {
+  me: () => reply<User | null>(isLoggedIn() ? user : null),
+  demoAccess: () => reply<DemoAccess | undefined>(access),
+  login: (username: string, password: string) => run(() => {
+    if (username.trim().toLowerCase() !== access.username || password !== access.password) fail('Usuário ou senha incorretos.')
+    setLoggedIn(true)
+    return user
+  }),
+  logout: () => run((): void => setLoggedIn(false)),
   patients: () => run(db => [...db.patients].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).map(p => toPatient(db, p))),
   createPatient: (data: NewPatient) => run(db => {
     const cpf = data.cpf.replace(/\D/g, ''), phone = data.phone.replace(/\D/g, '')

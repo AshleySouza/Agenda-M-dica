@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,6 +28,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -36,6 +38,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 /** Percorre a API com um PostgreSQL real. É ignorado quando o Docker não está disponível. */
 @SpringBootTest
 @AutoConfigureMockMvc
+@WithMockUser
 @Testcontainers(disabledWithoutDocker = true)
 class ApiIntegrationTest {
     private static final String HELENA = "30000000-0000-0000-0000-000000000000";
@@ -121,9 +124,9 @@ class ApiIntegrationTest {
         change(priority, "WAITING").andExpect(status().isOk());
 
         mvc.perform(get("/api/queue")).andExpect(jsonPath("$[*].id", contains(priority, normal)));
-        mvc.perform(post("/api/queue/next")).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(priority));
-        mvc.perform(post("/api/queue/next")).andExpect(jsonPath("$.id").value(normal));
-        mvc.perform(post("/api/queue/next")).andExpect(status().isNotFound());
+        mvc.perform(post("/api/queue/next").with(csrf())).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(priority));
+        mvc.perform(post("/api/queue/next").with(csrf())).andExpect(jsonPath("$.id").value(normal));
+        mvc.perform(post("/api/queue/next").with(csrf())).andExpect(status().isNotFound());
 
         change(priority, "FINISHED").andExpect(status().isOk());
         change(priority, "IN_PROGRESS").andExpect(status().isConflict());
@@ -180,7 +183,7 @@ class ApiIntegrationTest {
     private ResultActions send(
             org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request, String body)
             throws Exception {
-        return mvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(body));
+        return mvc.perform(request.with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private static String id(ResultActions result) throws Exception {
