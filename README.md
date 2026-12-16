@@ -2,6 +2,19 @@
 
 Sistema de agenda médica para uma unidade de saúde, feito em **Java com Spring Boot**, com interface em React. O projeto usa somente dados fictícios e não representa um sistema oficial do Governo Federal.
 
+## Demonstração online
+
+**https://ashleysouza.github.io/Agenda-M-dica/**
+
+A versão publicada no GitHub Pages roda só o frontend, em modo demonstração: a API é simulada no navegador (`frontend/src/demo.ts`), com as mesmas regras do backend e os mesmos dados fictícios. As alterações ficam salvas no próprio navegador e podem ser desfeitas em **Restaurar dados**, no rodapé. A cada novo dia os dados são recriados.
+
+A publicação é feita pelo workflow `.github/workflows/pages.yml` a cada push na `main`. Para rodar o modo demonstração localmente:
+
+```bash
+cd frontend
+VITE_DEMO=true npm run dev
+```
+
 ## Funcionalidades
 
 - **Visão geral:** indicadores do dia, próximos atendimentos, fila, atividade recente e ocupação.

@@ -1,3 +1,4 @@
+import { demoApi } from './demo'
 import type { Appointment, AppointmentStatus, NewAppointment, NewPatient, NewReferral, Patient, Professional, Referral, ReferralStatus, Specialty } from './types'
 
 const BASE = import.meta.env.VITE_API_URL || '/api'
@@ -22,7 +23,10 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   return response.json() as Promise<T>
 }
 
-export const api = {
+/** Com VITE_DEMO=true (GitHub Pages), a API é simulada no navegador. */
+export const DEMO = import.meta.env.VITE_DEMO === 'true'
+
+const serverApi = {
   patients: () => request<Patient[]>('/patients'),
   createPatient: (data: NewPatient) => request<Patient>('/patients', 'POST', data),
   history: (patientId: string) => request<Appointment[]>(`/patients/${patientId}/appointments`),
@@ -38,5 +42,7 @@ export const api = {
   createReferral: (data: NewReferral) => request<Referral>('/referrals', 'POST', data),
   changeReferral: (id: string, status: ReferralStatus) => request<Referral>(`/referrals/${id}/status`, 'PATCH', { status }),
 }
+
+export const api: typeof serverApi = DEMO ? demoApi : serverApi
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Algo deu errado. Tente novamente.'

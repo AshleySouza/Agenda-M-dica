@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, Bell, CalendarDays, CheckCircle2, ClipboardList, FileText, HeartPulse, LayoutDashboard, Menu, Plus, ShieldCheck, Stethoscope, UserRound, Users, X } from 'lucide-react'
-import { api, errorMessage } from './api'
+import { api, DEMO, errorMessage } from './api'
+import { resetDemo } from './demo'
 import type { ChangeStatus } from './components/AppointmentRow'
 import { AppointmentForm, PatientForm, ReferralForm } from './components/forms'
 import { Avatar, Dialog } from './components/ui'
@@ -163,7 +164,7 @@ export default function App() {
         </div>
         {loadError && <div className="connection-error" role="alert"><span>{loadError}{data && ' Os dados exibidos podem estar desatualizados.'}</span><button className="secondary-button" onClick={() => void refresh()}>Tentar novamente</button></div>}
         {data ? page(data) : !loadError && <p className="loading" role="status">Carregando…</p>}
-        <footer><span><HeartPulse size={14} /> Saúde Conecta</span><span>Ambiente de demonstração · dados fictícios</span></footer>
+        <footer><span><HeartPulse size={14} /> Saúde Conecta</span><span>Ambiente de demonstração · dados fictícios{DEMO && <> · salvos neste navegador · <button className="link-button inline" onClick={() => { resetDemo(); void refresh(); notify('Dados de demonstração restaurados.') }}>Restaurar dados</button></>}</span></footer>
       </div>
     </main>
     {data && open?.type === 'appointment' && <AppointmentForm patients={data.patients} professionals={data.professionals} patientId={open.patientId} close={close} done={done} />}
