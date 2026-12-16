@@ -1,3 +1,4 @@
+import { demoApi } from './demo'
 import type { Appointment, AppointmentStatus, DemoAccess, NewAppointment, NewPatient, NewReferral, Patient, Professional, Referral, ReferralStatus, Specialty, User } from './types'
 
 const BASE = import.meta.env.VITE_API_URL || '/api'
@@ -51,7 +52,10 @@ async function login(username: string, password: string): Promise<User> {
   return request<User>('/auth/me')
 }
 
-export const api = {
+/** Com VITE_DEMO=true (Vercel), a API é simulada no navegador. */
+export const DEMO = import.meta.env.VITE_DEMO === 'true'
+
+const serverApi = {
   me,
   demoAccess: () => request<DemoAccess | undefined>('/auth/demo'),
   login,
@@ -71,5 +75,7 @@ export const api = {
   createReferral: (data: NewReferral) => request<Referral>('/referrals', 'POST', data),
   changeReferral: (id: string, status: ReferralStatus) => request<Referral>(`/referrals/${id}/status`, 'PATCH', { status }),
 }
+
+export const api: typeof serverApi = DEMO ? demoApi : serverApi
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Algo deu errado. Tente novamente.'

@@ -2,6 +2,19 @@
 
 Sistema de agenda médica para uma unidade de saúde, feito em **Java com Spring Boot**, com interface em React. O projeto usa somente dados fictícios e não representa um sistema oficial do Governo Federal.
 
+## Demonstração online
+
+**https://agenda-m-dica-phi.vercel.app**
+
+A versão publicada (Vercel, pasta `frontend`, com `VITE_DEMO=true`) roda só o frontend, em modo demonstração: a API é simulada no navegador (`frontend/src/demo.ts`), com as mesmas regras do backend e os mesmos dados fictícios. O login também é simulado e não protege nada: entre com `admin` e `saude123`. A autenticação de verdade é a do Spring Security, no backend. As alterações ficam salvas no próprio navegador e podem ser desfeitas em **Restaurar dados**, no rodapé. A cada novo dia os dados são recriados.
+
+A Vercel publica de novo a cada push na `main`. O workflow `.github/workflows/pages.yml` também deixa o projeto pronto para o GitHub Pages. Para rodar o modo demonstração localmente:
+
+```bash
+cd frontend
+VITE_DEMO=true npm run dev
+```
+
 ## Funcionalidades
 
 - **Login:** acesso com usuário e senha, com bloqueio temporário após 5 tentativas erradas.
