@@ -4,11 +4,11 @@ Sistema de agenda médica para uma unidade de saúde, feito em **Java com Spring
 
 ## Demonstração online
 
-**https://ashleysouza.github.io/Agenda-M-dica/**
+**https://agenda-m-dica-phi.vercel.app**
 
-A versão publicada no GitHub Pages roda só o frontend, em modo demonstração: a API é simulada no navegador (`frontend/src/demo.ts`), com as mesmas regras do backend e os mesmos dados fictícios. As alterações ficam salvas no próprio navegador e podem ser desfeitas em **Restaurar dados**, no rodapé. A cada novo dia os dados são recriados.
+A versão publicada (Vercel, pasta `frontend`, com `VITE_DEMO=true`) roda só o frontend, em modo demonstração: a API é simulada no navegador (`frontend/src/demo.ts`), com as mesmas regras do backend e os mesmos dados fictícios. As alterações ficam salvas no próprio navegador e podem ser desfeitas em **Restaurar dados**, no rodapé. A cada novo dia os dados são recriados.
 
-A publicação é feita pelo workflow `.github/workflows/pages.yml` a cada push na `main`. Para rodar o modo demonstração localmente:
+A Vercel publica de novo a cada push na `main`. O workflow `.github/workflows/pages.yml` também deixa o projeto pronto para o GitHub Pages. Para rodar o modo demonstração localmente:
 
 ```bash
 cd frontend
