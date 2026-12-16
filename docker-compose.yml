@@ -1,4 +1,4 @@
-# As portas ficam restritas a este computador porque a API ainda não tem autenticação.
+# As portas ficam restritas a este computador porque o acesso local não usa HTTPS.
 services:
   postgres:
     image: postgres:16-alpine
@@ -23,6 +23,10 @@ services:
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-saude}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-saude_dev}
       APP_DEMO_DATA: ${APP_DEMO_DATA:-true}
+      APP_ADMIN_USERNAME: ${APP_ADMIN_USERNAME:-admin}
+      APP_ADMIN_NAME: ${APP_ADMIN_NAME:-Marina Costa}
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-}
+      APP_SECURE_COOKIE: ${APP_SECURE_COOKIE:-false}
     ports:
       - "127.0.0.1:${API_PORT:-8081}:8080"
     depends_on:

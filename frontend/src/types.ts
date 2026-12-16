@@ -23,6 +23,8 @@ export type Appointment = {
 }
 export type Patient = { id: string; name: string; cpf: string; birthDate: string; phone: string; lastVisit: string | null }
 export type Professional = { id: string; name: string; registration: string; specialty: string; unit: string; shiftStart: string; shiftEnd: string; slotsPerDay: number }
+export type User = { username: string; name: string; jobTitle: string }
+export type DemoAccess = { username: string; password: string }
 export type Specialty = { id: string; name: string }
 export type Referral = { id: string; patient: string; from: string; to: string; priority: Priority; status: ReferralStatus; reason: string | null; createdAt: string; updatedAt: string }
 

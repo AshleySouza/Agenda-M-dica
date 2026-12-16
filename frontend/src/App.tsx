@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, Bell, CalendarDays, CheckCircle2, ClipboardList, FileText, HeartPulse, LayoutDashboard, Menu, Plus, ShieldCheck, Stethoscope, UserRound, Users, X } from 'lucide-react'
+import { Activity, Bell, CalendarDays, CheckCircle2, ClipboardList, FileText, HeartPulse, LayoutDashboard, LogOut, Menu, Plus, ShieldCheck, Stethoscope, UserRound, Users, X } from 'lucide-react'
 import { api, errorMessage } from './api'
 import type { ChangeStatus } from './components/AppointmentRow'
 import { AppointmentForm, PatientForm, ReferralForm } from './components/forms'
@@ -13,7 +13,7 @@ import { Professionals } from './pages/Professionals'
 import { Queue } from './pages/Queue'
 import { isPending, Referrals } from './pages/Referrals'
 import { Reports } from './pages/Reports'
-import { statusLabel, type Appointment, type Patient, type Professional, type Referral, type Section, type Specialty } from './types'
+import { statusLabel, type Appointment, type Patient, type Professional, type Referral, type Section, type Specialty, type User } from './types'
 
 const REFRESH_MS = 30_000
 const nav: { label: Section; icon: typeof LayoutDashboard }[] = [
@@ -47,7 +47,7 @@ function greeting() {
   return hour < 5 || hour >= 18 ? 'Boa noite' : hour < 12 ? 'Bom dia' : 'Boa tarde'
 }
 
-export default function App() {
+export default function App({ user, loggedOut }: { user: User; loggedOut: () => void }) {
   const [active, setActive] = useState<Section>('Visão geral')
   const [agendaProfessional, setAgendaProfessional] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -102,6 +102,9 @@ export default function App() {
     await api.changeStatus(item.id, status)
     return `${item.patient}: ${statusLabel[status].toLowerCase()}.`
   })
+  async function logout() {
+    try { await api.logout(); loggedOut() } catch (error) { setToast({ text: errorMessage(error), error: true }) }
+  }
   const callNext = () => void act(async () => {
     const called = await api.callNext()
     return `Próximo paciente: ${called.patient}, com ${called.professional}.`
@@ -145,7 +148,8 @@ export default function App() {
         <div className="breadcrumb"><span>Unidade</span><b>/</b><strong>{active}</strong></div>
         <div className="top-actions">
           <button className="icon-button notification" onClick={() => setNoticeOpen(v => !v)} aria-label={`Notificações: ${notices.length}`} aria-expanded={noticeOpen}><Bell size={19} />{notices.length > 0 && <i />}</button>
-          <div className="top-user"><Avatar name="Marina Costa" tone="teal" /><span><strong>Marina Costa</strong><small>Administradora</small></span></div>
+          <div className="top-user"><Avatar name={user.name} tone="teal" /><span><strong>{user.name}</strong><small>{user.jobTitle}</small></span></div>
+          <button className="icon-button" onClick={() => void logout()} aria-label="Sair" title="Sair"><LogOut size={18} /></button>
         </div>
         {noticeOpen && <div className="notification-popover">
           <div><strong>Notificações</strong><button onClick={() => setNoticeOpen(false)} aria-label="Fechar notificações"><X size={16} /></button></div>
@@ -155,7 +159,7 @@ export default function App() {
       </header>
       <div className="page">
         <div className="page-heading">
-          <div><p className="eyebrow">{`${weekday(today())}, ${longDate(today())}`.toUpperCase()}</p><h1>{active === 'Visão geral' ? `${greeting()}, Marina` : active}</h1><p>{subtitles[active]}</p></div>
+          <div><p className="eyebrow">{`${weekday(today())}, ${longDate(today())}`.toUpperCase()}</p><h1>{active === 'Visão geral' ? `${greeting()}, ${user.name.split(' ')[0]}` : active}</h1><p>{subtitles[active]}</p></div>
           <div className="heading-actions">
             {active === 'Pacientes' && <button className="secondary-button" disabled={!data} onClick={() => setOpen({ type: 'patient' })}><UserRound size={18} /> Novo paciente</button>}
             <button className="primary-button" disabled={!data} onClick={() => setOpen({ type: 'appointment' })}><Plus size={18} /> Novo agendamento</button>
