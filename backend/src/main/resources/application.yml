@@ -2,7 +2,7 @@ spring:
   application:
     name: saude-conecta-api
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/saude_conecta}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/saude_conecta}
     username: ${SPRING_DATASOURCE_USERNAME:saude}
     password: ${SPRING_DATASOURCE_PASSWORD:saude_dev}
   jpa:
@@ -12,4 +12,9 @@ spring:
   flyway:
     enabled: true
 server:
-  port: 8080
+  port: ${SERVER_PORT:8081}
+app:
+  # Fuso usado para converter data e horário das consultas.
+  time-zone: ${APP_TIME_ZONE:America/Sao_Paulo}
+  # Insere dados fictícios na primeira execução, se o banco estiver vazio.
+  demo-data: ${APP_DEMO_DATA:true}

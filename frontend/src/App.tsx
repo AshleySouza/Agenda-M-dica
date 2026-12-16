@@ -1,136 +1,180 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { Activity, ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, CheckCircle2, ChevronDown, ClipboardList, Clock3, Download, FileText, HeartPulse, LayoutDashboard, Menu, MoreHorizontal, Plus, Search, Settings, ShieldCheck, Stethoscope, UserRound, Users, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Activity, Bell, CalendarDays, CheckCircle2, ClipboardList, FileText, HeartPulse, LayoutDashboard, Menu, Plus, ShieldCheck, Stethoscope, UserRound, Users, X } from 'lucide-react'
+import { api, errorMessage } from './api'
+import type { ChangeStatus } from './components/AppointmentRow'
+import { AppointmentForm, PatientForm, ReferralForm } from './components/forms'
+import { Avatar, Dialog } from './components/ui'
+import { useEscape } from './hooks'
+import { longDate, today, weekday } from './lib/dates'
+import { Agenda } from './pages/Agenda'
+import { Dashboard } from './pages/Dashboard'
+import { PatientDrawer, Patients } from './pages/Patients'
+import { Professionals } from './pages/Professionals'
+import { Queue } from './pages/Queue'
+import { isPending, Referrals } from './pages/Referrals'
+import { Reports } from './pages/Reports'
+import { statusLabel, type Appointment, type Patient, type Professional, type Referral, type Section, type Specialty } from './types'
 
-type Section = 'Visão geral' | 'Agenda médica' | 'Fila de atendimento' | 'Pacientes' | 'Profissionais' | 'Encaminhamentos' | 'Relatórios'
-type Status = 'Agendado' | 'Confirmado' | 'Aguardando' | 'Em atendimento' | 'Finalizado' | 'Cancelado'
-type Appointment = { id: number; time: string; patient: string; specialty: string; professional: string; status: Status; priority: 'Normal' | 'Prioridade' }
-type Patient = { id: number; name: string; cpf: string; birth: string; phone: string; lastVisit: string }
-type QueueItem = { id: number; name: string; specialty: string; arrival: string; scheduled: string; priority: 'Normal' | 'Prioridade'; status: 'Aguardando' | 'Em atendimento' }
-
+const REFRESH_MS = 30_000
 const nav: { label: Section; icon: typeof LayoutDashboard }[] = [
   { label: 'Visão geral', icon: LayoutDashboard }, { label: 'Agenda médica', icon: CalendarDays },
   { label: 'Fila de atendimento', icon: ClipboardList }, { label: 'Pacientes', icon: Users },
   { label: 'Profissionais', icon: Stethoscope }, { label: 'Encaminhamentos', icon: FileText }, { label: 'Relatórios', icon: Activity },
 ]
-const initialAppointments: Appointment[] = [
-  { id: 1, time: '08:00', patient: 'Mariana Alves', specialty: 'Clínica geral', professional: 'Dra. Helena Costa', status: 'Confirmado', priority: 'Normal' },
-  { id: 2, time: '08:40', patient: 'Carlos Eduardo Lima', specialty: 'Pediatria', professional: 'Dr. Rafael Mendes', status: 'Aguardando', priority: 'Prioridade' },
-  { id: 3, time: '09:20', patient: 'Joana Martins', specialty: 'Clínica geral', professional: 'Dra. Helena Costa', status: 'Agendado', priority: 'Normal' },
-  { id: 4, time: '10:00', patient: 'Paulo Henrique Souza', specialty: 'Cardiologia', professional: 'Dr. Rafael Mendes', status: 'Agendado', priority: 'Normal' },
-  { id: 5, time: '10:40', patient: 'Ana Beatriz Nunes', specialty: 'Cardiologia', professional: 'Dra. Helena Costa', status: 'Finalizado', priority: 'Normal' },
-]
-const initialPatients: Patient[] = [
-  { id: 1, name: 'Mariana Alves', cpf: '***.482.910-**', birth: '14/06/1989', phone: '(11) 98452-1930', lastVisit: 'Hoje, 08:00' },
-  { id: 2, name: 'Carlos Eduardo Lima', cpf: '***.731.650-**', birth: '02/11/2016', phone: '(11) 97321-4480', lastVisit: 'Hoje, 08:40' },
-  { id: 3, name: 'Joana Martins', cpf: '***.256.140-**', birth: '23/03/1978', phone: '(11) 96612-0038', lastVisit: 'Hoje, 09:20' },
-  { id: 4, name: 'Paulo Henrique Souza', cpf: '***.917.320-**', birth: '09/08/1963', phone: '(11) 95418-2274', lastVisit: '12/09/2024' },
-  { id: 5, name: 'Ana Beatriz Nunes', cpf: '***.604.880-**', birth: '30/01/1995', phone: '(11) 98901-3376', lastVisit: '10/09/2024' },
-]
-const initialQueue: QueueItem[] = [
-  { id: 1, name: 'Carlos Eduardo Lima', specialty: 'Pediatria', arrival: '08:31', scheduled: '08:40', priority: 'Prioridade', status: 'Aguardando' },
-  { id: 2, name: 'Ana Beatriz Nunes', specialty: 'Clínica geral', arrival: '08:47', scheduled: '09:00', priority: 'Normal', status: 'Aguardando' },
-  { id: 3, name: 'José Roberto Silva', specialty: 'Clínica geral', arrival: '09:02', scheduled: '09:20', priority: 'Normal', status: 'Aguardando' },
-]
+const subtitles: Record<Section, string> = {
+  'Visão geral': 'Acompanhe os atendimentos e a operação da unidade.',
+  'Agenda médica': 'Organize horários, profissionais e status dos atendimentos.',
+  'Fila de atendimento': 'Acompanhe prioridades e tempo de espera.',
+  Pacientes: 'Consulte cadastros e históricos com segurança.',
+  Profissionais: 'Veja a escala e a disponibilidade da equipe.',
+  Encaminhamentos: 'Acompanhe solicitações entre especialidades.',
+  Relatórios: 'Analise os indicadores de desempenho da unidade.',
+}
 
-function App() {
+type Data = { appointments: Appointment[]; queue: Appointment[]; patients: Patient[]; professionals: Professional[]; specialties: Specialty[]; referrals: Referral[] }
+type Open = { type: 'appointment'; patientId?: string } | { type: 'patient' } | { type: 'referral' } | { type: 'drawer'; patient: Patient } | { type: 'cancel'; appointment: Appointment } | null
+
+async function loadAll(): Promise<Data> {
+  const day = today()
+  const [appointments, queue, patients, professionals, specialties, referrals] = await Promise.all([
+    api.appointments(day, day), api.queue(), api.patients(), api.professionals(), api.specialties(), api.referrals(),
+  ])
+  return { appointments, queue, patients, professionals, specialties, referrals }
+}
+
+function greeting() {
+  const hour = new Date().getHours()
+  return hour < 5 || hour >= 18 ? 'Boa noite' : hour < 12 ? 'Bom dia' : 'Boa tarde'
+}
+
+export default function App() {
   const [active, setActive] = useState<Section>('Visão geral')
+  const [agendaProfessional, setAgendaProfessional] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [noticeOpen, setNoticeOpen] = useState(false)
-  const [appointmentModal, setAppointmentModal] = useState(false)
-  const [patientModal, setPatientModal] = useState(false)
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null)
-  const [canceling, setCanceling] = useState<Appointment | null>(null)
-  const [appointments, setAppointments] = useState(initialAppointments)
-  const [patients, setPatients] = useState(initialPatients)
-  const [queue, setQueue] = useState(initialQueue)
-  const [toast, setToast] = useState('')
+  const [open, setOpen] = useState<Open>(null)
+  const [data, setData] = useState<Data | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [version, setVersion] = useState(0)
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null)
+  const latest = useRef(0)
+  const busy = useRef(false)
 
-  function notify(message: string) { setToast(message); window.setTimeout(() => setToast(''), 3000) }
-  function go(section: Section) { setActive(section); setMenuOpen(false) }
-  function updateAppointment(id: number, status: Status) { setAppointments(list => list.map(item => item.id === id ? { ...item, status } : item)); notify(`Status atualizado para “${status}”.`) }
-  function createAppointment(data: Omit<Appointment, 'id' | 'status'>) {
-    if (appointments.some(item => item.time === data.time && item.professional === data.professional && item.status !== 'Cancelado')) return 'Esse profissional já possui uma consulta nesse horário.'
-    const appointment: Appointment = { ...data, id: Date.now(), status: 'Agendado' }
-    setAppointments(list => [...list, appointment].sort((a, b) => a.time.localeCompare(b.time))); setAppointmentModal(false); notify(`Consulta de ${data.patient} agendada para ${data.time}.`); return ''
+  const refresh = useCallback(async () => {
+    const request = ++latest.current
+    try {
+      const next = await loadAll()
+      if (request !== latest.current) return
+      setData(next)
+      setLoadError('')
+      setVersion(v => v + 1)
+    } catch (error) {
+      if (request === latest.current) setLoadError(errorMessage(error))
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh() }, REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [refresh])
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), toast.error ? 6000 : 3500)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+  const closeMenus = useCallback(() => { setMenuOpen(false); setNoticeOpen(false) }, [])
+  useEscape(closeMenus)
+
+  const notify = (text: string) => setToast({ text })
+  const close = useCallback(() => setOpen(null), [])
+  function go(section: Section) { setAgendaProfessional(''); setActive(section); closeMenus(); window.scrollTo(0, 0) }
+  function done(message: string) { setOpen(null); notify(message); void refresh() }
+
+  /** Executa uma ação na API, avisa o resultado e recarrega os dados. */
+  async function act(action: () => Promise<string>) {
+    if (busy.current) return
+    busy.current = true
+    try { notify(await action()) } catch (error) { setToast({ text: errorMessage(error), error: true }) } finally { busy.current = false }
+    void refresh()
   }
-  function createPatient(data: Omit<Patient, 'id' | 'lastVisit'>) { setPatients(list => [{ ...data, id: Date.now(), lastVisit: 'Sem atendimentos' }, ...list]); setPatientModal(false); notify('Paciente cadastrado com sucesso.') }
-  function callNext() { const next = queue.find(item => item.status === 'Aguardando'); if (!next) return notify('Não há pacientes aguardando.'); setQueue(list => list.map(item => item.id === next.id ? { ...item, status: 'Em atendimento' } : item)); notify(`${next.name} foi chamado para atendimento.`) }
+  const change: ChangeStatus = (item, status) => void act(async () => {
+    await api.changeStatus(item.id, status)
+    return `${item.patient}: ${statusLabel[status].toLowerCase()}.`
+  })
+  const callNext = () => void act(async () => {
+    const called = await api.callNext()
+    return `Próximo paciente: ${called.patient}, com ${called.professional}.`
+  })
+
+  const waiting = data?.queue.filter(a => a.status === 'WAITING').length ?? 0
+  const notices: { tone: string; title: string; text: string; section: Section }[] = []
+  if (data) {
+    const unconfirmed = data.appointments.filter(a => a.status === 'SCHEDULED').length
+    const pending = data.referrals.filter(isPending).length
+    if (waiting) notices.push({ tone: 'amber', title: 'Pacientes aguardando', text: `${waiting} na fila de atendimento.`, section: 'Fila de atendimento' })
+    if (unconfirmed) notices.push({ tone: 'amber', title: 'Consultas sem confirmação', text: `${unconfirmed} na agenda de hoje.`, section: 'Agenda médica' })
+    if (pending) notices.push({ tone: 'green', title: 'Encaminhamentos pendentes', text: `${pending} aguardando análise.`, section: 'Encaminhamentos' })
+  }
+
+  const navButton = ({ label, icon: Icon }: typeof nav[number]) => <button className={active === label ? 'active' : ''} aria-current={active === label ? 'page' : undefined} key={label} onClick={() => go(label)}><Icon size={19} /><span>{label}</span>{label === 'Fila de atendimento' && waiting > 0 && <em>{waiting}</em>}</button>
+
+  function page(d: Data): ReactNode {
+    switch (active) {
+      case 'Visão geral': return <Dashboard {...d} go={go} callNext={callNext} change={change} />
+      case 'Agenda médica': return <Agenda key={agendaProfessional} version={version} professionals={d.professionals} initialProfessional={agendaProfessional} change={change} cancel={appointment => setOpen({ type: 'cancel', appointment })} />
+      case 'Fila de atendimento': return <Queue queue={d.queue} callNext={callNext} change={change} />
+      case 'Pacientes': return <Patients patients={d.patients} select={patient => setOpen({ type: 'drawer', patient })} />
+      case 'Profissionais': return <Professionals professionals={d.professionals} appointments={d.appointments} openAgenda={id => { go('Agenda médica'); setAgendaProfessional(id) }} />
+      case 'Encaminhamentos': return <Referrals referrals={d.referrals} create={() => setOpen({ type: 'referral' })} change={(r, status) => void act(async () => { await api.changeReferral(r.id, status); return 'Status do encaminhamento atualizado.' })} />
+      case 'Relatórios': return <Reports version={version} notify={notify} />
+    }
+  }
 
   return <div className="app-shell">
     <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
       <div className="brand"><span className="brand-mark"><HeartPulse size={22} /></span><div><strong>saúde<span>conecta</span></strong><small>gestão que cuida</small></div><button className="menu-close" onClick={() => setMenuOpen(false)} aria-label="Fechar menu"><X size={20} /></button></div>
-      <button className="unit-card"><i /><span><small>Unidade ativa</small><strong>UBS Jardim Aurora</strong></span><ChevronDown size={15} /></button>
-      <nav aria-label="Navegação principal"><p>MENU PRINCIPAL</p>{nav.slice(0, 6).map(({ label, icon: Icon }) => <button className={active === label ? 'active' : ''} key={label} onClick={() => go(label)}><Icon size={19} /><span>{label}</span>{label === 'Fila de atendimento' && <em>{queue.filter(item => item.status === 'Aguardando').length}</em>}</button>)}<p className="nav-group">GESTÃO</p>{nav.slice(6).map(({ label, icon: Icon }) => <button className={active === label ? 'active' : ''} key={label} onClick={() => go(label)}><Icon size={19} /><span>{label}</span></button>)}<button onClick={() => notify('Configurações protegidas para administradores.')}><Settings size={19} /><span>Configurações</span></button></nav>
-      <div className="sidebar-footer"><button className="profile-card"><Avatar name="Marina Costa" tone="teal" /><span><strong>Marina Costa</strong><small>Administradora</small></span><MoreHorizontal size={18} /></button><small><ShieldCheck size={14} /> Ambiente de demonstração</small></div>
+      <div className="unit-card"><i /><span><small>Unidade ativa</small><strong>{data?.professionals[0]?.unit ?? '—'}</strong></span></div>
+      <nav aria-label="Navegação principal"><p>MENU PRINCIPAL</p>{nav.slice(0, 6).map(navButton)}<p className="nav-group">GESTÃO</p>{nav.slice(6).map(navButton)}</nav>
+      <div className="sidebar-footer"><small><ShieldCheck size={14} /> Ambiente de demonstração</small></div>
     </aside>
     {menuOpen && <button className="scrim" onClick={() => setMenuOpen(false)} aria-label="Fechar menu" />}
-    <main><header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)}><Menu size={21} /></button><div className="breadcrumb"><span>Unidade</span><b>/</b><strong>{active}</strong></div><div className="top-actions"><button className="icon-button notification" onClick={() => setNoticeOpen(v => !v)}><Bell size={19} /><i /></button><div className="top-user"><Avatar name="Marina Costa" tone="teal" /><span><strong>Marina Costa</strong><small>Administradora</small></span></div></div>{noticeOpen && <div className="notification-popover"><div><strong>Notificações</strong><button onClick={() => setNoticeOpen(false)}><X size={16} /></button></div><Notice tone="green" title="Agendamento confirmado" text="Mariana confirmou a consulta das 08:00." /><Notice tone="amber" title="Encaminhamento pendente" text="Uma solicitação aguarda análise." /></div>}</header>
-      <div className="page"><div className="page-heading"><div><p className="eyebrow">QUARTA-FEIRA, 18 DE SETEMBRO DE 2024</p><h1>{active === 'Visão geral' ? 'Bom dia, Marina' : active}{active === 'Visão geral' && <span>✦</span>}</h1><p>{subtitle(active)}</p></div><div className="heading-actions">{active === 'Pacientes' && <button className="secondary-button" onClick={() => setPatientModal(true)}><UserRound size={18} /> Novo paciente</button>}<button className="primary-button" onClick={() => setAppointmentModal(true)}><Plus size={18} /> Novo agendamento</button></div></div>
-        {active === 'Visão geral' && <Dashboard appointments={appointments} queue={queue} go={go} callNext={callNext} update={updateAppointment} />}
-        {active === 'Agenda médica' && <Agenda appointments={appointments} update={updateAppointment} cancel={setCanceling} />}
-        {active === 'Fila de atendimento' && <Queue queue={queue} callNext={callNext} finish={id => { setQueue(list => list.filter(item => item.id !== id)); notify('Atendimento finalizado.') }} />}
-        {active === 'Pacientes' && <Patients patients={patients} select={setSelectedPatient} />}
-        {active === 'Profissionais' && <Professionals />}
-        {active === 'Encaminhamentos' && <Referrals notify={notify} />}
-        {active === 'Relatórios' && <Reports appointments={appointments} notify={notify} />}
-        <footer><span><HeartPulse size={14} /> Saúde Conecta</span><span>Ambiente de demonstração · dados fictícios</span><span><ShieldCheck size={14} /> Boas práticas de LGPD</span></footer>
+    <main>
+      <header className="topbar">
+        <button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Abrir menu"><Menu size={21} /></button>
+        <div className="breadcrumb"><span>Unidade</span><b>/</b><strong>{active}</strong></div>
+        <div className="top-actions">
+          <button className="icon-button notification" onClick={() => setNoticeOpen(v => !v)} aria-label={`Notificações: ${notices.length}`} aria-expanded={noticeOpen}><Bell size={19} />{notices.length > 0 && <i />}</button>
+          <div className="top-user"><Avatar name="Marina Costa" tone="teal" /><span><strong>Marina Costa</strong><small>Administradora</small></span></div>
+        </div>
+        {noticeOpen && <div className="notification-popover">
+          <div><strong>Notificações</strong><button onClick={() => setNoticeOpen(false)} aria-label="Fechar notificações"><X size={16} /></button></div>
+          {notices.map(n => <button className="notice" key={n.title} onClick={() => go(n.section)}><i className={n.tone} /><span><strong>{n.title}</strong><small>{n.text}</small></span></button>)}
+          {notices.length === 0 && <p className="loading">Nenhuma pendência no momento.</p>}
+        </div>}
+      </header>
+      <div className="page">
+        <div className="page-heading">
+          <div><p className="eyebrow">{`${weekday(today())}, ${longDate(today())}`.toUpperCase()}</p><h1>{active === 'Visão geral' ? `${greeting()}, Marina` : active}</h1><p>{subtitles[active]}</p></div>
+          <div className="heading-actions">
+            {active === 'Pacientes' && <button className="secondary-button" disabled={!data} onClick={() => setOpen({ type: 'patient' })}><UserRound size={18} /> Novo paciente</button>}
+            <button className="primary-button" disabled={!data} onClick={() => setOpen({ type: 'appointment' })}><Plus size={18} /> Novo agendamento</button>
+          </div>
+        </div>
+        {loadError && <div className="connection-error" role="alert"><span>{loadError}{data && ' Os dados exibidos podem estar desatualizados.'}</span><button className="secondary-button" onClick={() => void refresh()}>Tentar novamente</button></div>}
+        {data ? page(data) : !loadError && <p className="loading" role="status">Carregando…</p>}
+        <footer><span><HeartPulse size={14} /> Saúde Conecta</span><span>Ambiente de demonstração · dados fictícios</span></footer>
       </div>
     </main>
-    {appointmentModal && <AppointmentModal patients={patients} close={() => setAppointmentModal(false)} submit={createAppointment} />}
-    {patientModal && <PatientModal close={() => setPatientModal(false)} submit={createPatient} />}
-    {selectedPatient && <PatientDrawer patient={selectedPatient} close={() => setSelectedPatient(null)} schedule={() => { setSelectedPatient(null); setAppointmentModal(true) }} />}
-    {canceling && <Confirm appointment={canceling} close={() => setCanceling(null)} confirm={() => { updateAppointment(canceling.id, 'Cancelado'); setCanceling(null) }} />}
-    {toast && <div className="toast" role="status"><CheckCircle2 size={18} />{toast}</div>}
+    {data && open?.type === 'appointment' && <AppointmentForm patients={data.patients} professionals={data.professionals} patientId={open.patientId} close={close} done={done} />}
+    {open?.type === 'patient' && <PatientForm close={close} done={done} />}
+    {data && open?.type === 'referral' && <ReferralForm patients={data.patients} specialties={data.specialties} close={close} done={done} />}
+    {open?.type === 'drawer' && <PatientDrawer patient={open.patient} close={close} schedule={() => setOpen({ type: 'appointment', patientId: open.patient.id })} />}
+    {open?.type === 'cancel' && <Dialog className="confirm" label="cancel-title" close={close}>
+      <span><X size={22} /></span><h2 id="cancel-title">Cancelar agendamento?</h2>
+      <p>A consulta de <strong>{open.appointment.patient}</strong>, às {open.appointment.time}, será cancelada e o horário ficará livre. Essa ação não pode ser desfeita.</p>
+      <div className="modal-actions"><button className="secondary-button" onClick={close}>Voltar</button><button className="danger-button" onClick={() => { close(); change(open.appointment, 'CANCELLED') }}>Cancelar consulta</button></div>
+    </Dialog>}
+    {toast && <div className={`toast ${toast.error ? 'error' : ''}`} role="status">{toast.error ? <X size={18} /> : <CheckCircle2 size={18} />}{toast.text}</div>}
   </div>
 }
-
-function Dashboard({ appointments, queue, go, callNext, update }: { appointments: Appointment[]; queue: QueueItem[]; go: (s: Section) => void; callNext: () => void; update: (id: number, s: Status) => void }) {
-  const waiting = queue.filter(item => item.status === 'Aguardando')
-  return <><section className="stats-grid"><Stat icon={<CalendarDays />} label="Consultas hoje" value={String(appointments.filter(a => a.status !== 'Cancelado').length).padStart(2, '0')} text="+12% nesta semana" tone="blue" /><Stat icon={<CheckCircle2 />} label="Concluídas" value={String(appointments.filter(a => a.status === 'Finalizado').length).padStart(2, '0')} text="67% da meta diária" tone="green" /><Stat icon={<Clock3 />} label="Espera média" value="18 min" text="4 min a menos" tone="orange" /><Stat icon={<Users />} label="Pacientes na fila" value={String(waiting.length).padStart(2, '0')} text="atualizado agora" tone="purple" /></section>
-    <section className="dashboard-grid"><div className="panel"><PanelHead title="Agenda de hoje" text="Próximos atendimentos" action={<button className="link-button" onClick={() => go('Agenda médica')}>Ver agenda <ArrowUpRight size={15} /></button>} /><div className="date-row"><span><CalendarDays size={16} /> 18 set, 2024</span><small>{appointments.length} agendamentos</small></div>{appointments.slice(0, 4).map(item => <AppointmentRow key={item.id} item={item} update={update} compact />)}</div>
-      <div className="panel"><PanelHead title="Fila de atendimento" text="Atualização em tempo real" action={<span className="live"><i /> Ao vivo</span>} /><div className="queue-summary"><strong>{String(waiting.length).padStart(2, '0')}</strong><span><b>pacientes aguardando</b><small>Tempo médio: 12 min</small></span><ClipboardList size={30} /></div><div className="mini-queue">{queue.slice(0, 3).map((item, i) => <div key={item.id}><b>{i + 1}</b><Avatar name={item.name} tone="sand" /><span><strong>{item.name}</strong><small>{item.specialty} · chegada {item.arrival}</small></span><Badge text={item.priority} tone={item.priority === 'Prioridade' ? 'amber' : 'neutral'} /></div>)}</div><button className="wide-button" onClick={callNext}>Chamar próximo paciente <ArrowRight size={16} /></button></div></section>
-    <section className="lower-grid"><div className="panel"><PanelHead title="Atividade recente" text="Últimas movimentações da unidade" /><ActivityRow icon={<CalendarDays />} title="Novo agendamento realizado" text="Mariana Alves · Clínica geral" time="há 8 min" tone="blue" /><ActivityRow icon={<CheckCircle2 />} title="Atendimento finalizado" text="João Pedro Santos · Dr. Rafael Mendes" time="há 22 min" tone="green" /><ActivityRow icon={<FileText />} title="Encaminhamento criado" text="Ana Beatriz Nunes · Cardiologia" time="há 41 min" tone="purple" /></div><div className="panel"><PanelHead title="Ocupação da agenda" text="Distribuição de horários hoje" /><div className="occupancy"><div className="donut"><span>68<small>%</small></span></div><div><strong>16 de 24 horários ocupados</strong><p>A unidade mantém boa disponibilidade.</p><Bar label="Clínica geral" value={82} tone="green" /><Bar label="Pediatria" value={64} tone="blue" /><Bar label="Cardiologia" value={48} tone="orange" /></div></div></div></section></>
-}
-
-function Agenda({ appointments, update, cancel }: { appointments: Appointment[]; update: (id: number, s: Status) => void; cancel: (a: Appointment) => void }) {
-  const [search, setSearch] = useState(''); const [filter, setFilter] = useState('Todos'); const visible = useMemo(() => appointments.filter(a => (filter === 'Todos' || a.status === filter) && a.patient.toLowerCase().includes(search.toLowerCase())), [appointments, filter, search])
-  return <section className="panel workspace"><div className="workspace-toolbar"><SearchBox value={search} set={setSearch} placeholder="Buscar paciente..." /><div className="segmented"><button className="active">Dia</button><button>Semana</button><button>Mês</button></div></div><div className="calendar-title"><CalendarDays size={19} /><span><strong>18 de setembro de 2024</strong><small>Quarta-feira</small></span></div><div className="filters">{['Todos', 'Agendado', 'Confirmado', 'Aguardando', 'Finalizado'].map(item => <button className={filter === item ? 'active' : ''} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div><div className="appointment-table"><div className="table-head"><span>Horário</span><span>Paciente e atendimento</span><span>Profissional</span><span>Status</span><span>Ações</span></div>{visible.map(item => <AppointmentRow key={item.id} item={item} update={update} cancel={cancel} />)}{visible.length === 0 && <Empty icon={<CalendarDays />} title="Nenhum agendamento encontrado" text="Ajuste os filtros ou faça uma nova busca." />}</div></section>
-}
-
-function AppointmentRow({ item, update, cancel, compact }: { item: Appointment; update: (id: number, s: Status) => void; cancel?: (a: Appointment) => void; compact?: boolean }) {
-  const [menu, setMenu] = useState(false)
-  if (compact) return <div className="appointment-compact"><time>{item.time}</time><i className="timeline-dot" /><span><strong>{item.patient}</strong><small>{item.specialty} · {item.professional}</small></span><Badge text={item.status} tone={statusTone(item.status)} /><button className="icon-button" onClick={() => update(item.id, item.status === 'Agendado' ? 'Confirmado' : 'Em atendimento')}><ArrowRight size={17} /></button></div>
-  return <div className="appointment-row"><time>{item.time}</time><span><strong>{item.patient}</strong><small>{item.specialty} · {item.priority}</small></span><span className="professional"><Avatar name={item.professional} tone="blue" />{item.professional}</span><Badge text={item.status} tone={statusTone(item.status)} /><span className="action-cell"><button className="icon-button" onClick={() => setMenu(v => !v)}><MoreHorizontal size={18} /></button>{menu && <div className="action-menu"><button onClick={() => { update(item.id, 'Confirmado'); setMenu(false) }}><Check size={15} /> Confirmar</button><button onClick={() => { update(item.id, 'Em atendimento'); setMenu(false) }}><Stethoscope size={15} /> Iniciar atendimento</button><button className="danger" onClick={() => { cancel?.(item); setMenu(false) }}><X size={15} /> Cancelar</button></div>}</span></div>
-}
-
-function Queue({ queue, callNext, finish }: { queue: QueueItem[]; callNext: () => void; finish: (id: number) => void }) { return <section className="panel workspace"><div className="queue-head"><div><span className="live"><i /> Fila atualizada agora</span><h2>{queue.length} pacientes na unidade</h2><p>A ordem considera prioridade clínica e horário de chegada.</p></div><button className="primary-button" onClick={callNext}><Bell size={17} /> Chamar próximo</button></div><div className="queue-list">{queue.map((item, i) => <article className={item.status === 'Em atendimento' ? 'attending' : ''} key={item.id}><b>{String(i + 1).padStart(2, '0')}</b><Avatar name={item.name} tone="sand" large /><div><span><strong>{item.name}</strong><Badge text={item.priority} tone={item.priority === 'Prioridade' ? 'amber' : 'neutral'} /></span><p>{item.specialty}</p><small>Chegada {item.arrival} · Agendado {item.scheduled}</small></div><span className="wait"><small>{item.status === 'Em atendimento' ? 'Status' : 'Tempo de espera'}</small><strong>{item.status === 'Em atendimento' ? 'Em atendimento' : `${12 + i * 7} min`}</strong></span>{item.status === 'Em atendimento' && <button className="secondary-button" onClick={() => finish(item.id)}>Finalizar</button>}</article>)}</div>{queue.length === 0 && <Empty icon={<CheckCircle2 />} title="Fila finalizada" text="Todos os pacientes foram atendidos." />}</section> }
-
-function Patients({ patients, select }: { patients: Patient[]; select: (p: Patient) => void }) { const [search, setSearch] = useState(''); const visible = patients.filter(p => `${p.name} ${p.cpf}`.toLowerCase().includes(search.toLowerCase())); return <section className="panel workspace"><div className="workspace-toolbar"><SearchBox value={search} set={setSearch} placeholder="Buscar por nome ou CPF..." /><span className="result-count">{visible.length} pacientes encontrados</span></div><div className="patient-table"><div className="table-head"><span>Paciente</span><span>CPF</span><span>Nascimento</span><span>Telefone</span><span>Último atendimento</span><span /></div>{visible.map(p => <button className="patient-row" key={p.id} onClick={() => select(p)}><span className="patient-name"><Avatar name={p.name} tone="blue" /><strong>{p.name}</strong></span><span>{p.cpf}</span><span>{p.birth}</span><span>{p.phone}</span><span>{p.lastVisit}</span><ArrowRight size={17} /></button>)}</div></section> }
-
-function Professionals() { const items = [{ name: 'Dra. Helena Costa', role: 'Clínica geral · CRM 184.290', shift: '08:00 — 16:00', total: '8 consultas', free: '2 horários livres', tone: 'teal' }, { name: 'Dr. Rafael Mendes', role: 'Pediatria · CRM 205.114', shift: '08:00 — 14:00', total: '6 consultas', free: 'Agenda completa', tone: 'blue' }, { name: 'Camila Nogueira', role: 'Enfermagem · COREN 592.318', shift: '07:00 — 13:00', total: '10 consultas', free: '1 horário livre', tone: 'purple' }]; return <div className="professional-grid">{items.map(item => <article className="professional-card" key={item.name}><div><Avatar name={item.name} tone={item.tone} large /><span className="available"><i /> Em atendimento</span></div><h2>{item.name}</h2><p>{item.role}</p><section><span><Clock3 size={16} /><small>Jornada de hoje</small><strong>{item.shift}</strong></span><span><CalendarDays size={16} /><small>Atendimentos</small><strong>{item.total}</strong></span></section><footer><span>{item.free}</span><button>Ver agenda <ArrowUpRight size={14} /></button></footer></article>)}</div> }
-
-function Referrals({ notify }: { notify: (s: string) => void }) { const [states, setStates] = useState<Record<number, string>>({ 1: 'Em análise', 2: 'Autorizado', 3: 'Solicitado' }); const items = [{ id: 1, patient: 'Ana Beatriz Nunes', from: 'Clínica geral', to: 'Cardiologia', priority: 'Prioridade' }, { id: 2, patient: 'Paulo Henrique Souza', from: 'Cardiologia', to: 'Ortopedia', priority: 'Normal' }, { id: 3, patient: 'Mariana Alves', from: 'Clínica geral', to: 'Dermatologia', priority: 'Normal' }]; return <section className="panel workspace"><div className="referral-head"><div><FileText size={21} /><span><strong>5 solicitações pendentes</strong><small>2 exigem análise até hoje</small></span></div><button className="secondary-button" onClick={() => notify('Novo encaminhamento preparado.') }><Plus size={17} /> Novo encaminhamento</button></div><div className="referral-list">{items.map(item => <article key={item.id}><Avatar name={item.patient} tone="purple" /><span><strong>{item.patient}</strong><small>{item.from} → {item.to}</small></span><Badge text={item.priority} tone={item.priority === 'Prioridade' ? 'amber' : 'neutral'} /><select value={states[item.id]} onChange={e => { setStates(s => ({ ...s, [item.id]: e.target.value })); notify('Status atualizado.') }}><option>Solicitado</option><option>Em análise</option><option>Autorizado</option><option>Agendado</option><option>Concluído</option></select></article>)}</div></section> }
-
-function Reports({ appointments, notify }: { appointments: Appointment[]; notify: (s: string) => void }) { function exportCsv() { const rows = ['Horário,Paciente,Especialidade,Profissional,Status', ...appointments.map(a => `${a.time},${a.patient},${a.specialty},${a.professional},${a.status}`)]; const url = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = 'relatorio-saude-conecta.csv'; a.click(); URL.revokeObjectURL(url); notify('Relatório CSV gerado com sucesso.') } return <><div className="report-toolbar"><div><CalendarDays size={17} /><span><small>Período</small><strong>01 — 18 set, 2024</strong></span></div><button className="primary-button" onClick={exportCsv}><Download size={17} /> Exportar CSV</button></div><section className="report-grid"><div className="panel"><PanelHead title="Atendimentos por especialidade" text="Distribuição no período selecionado" /><div className="chart-bars"><Chart label="Clínica geral" value={82} total="128" /><Chart label="Pediatria" value={66} total="96" /><Chart label="Cardiologia" value={48} total="71" /><Chart label="Enfermagem" value={36} total="54" /></div></div><div className="panel"><PanelHead title="Resumo do período" text="Principais indicadores" /><div className="report-numbers"><span><small>Atendimentos</small><strong>349</strong><em>+8,4%</em></span><span><small>Cancelamentos</small><strong>18</strong><em>-2,1%</em></span><span><small>Tempo médio</small><strong>21 min</strong><em>-4 min</em></span><span><small>Ocupação</small><strong>78%</strong><em>+5,2%</em></span></div></div></section></> }
-
-function AppointmentModal({ patients, close, submit }: { patients: Patient[]; close: () => void; submit: (d: Omit<Appointment, 'id' | 'status'>) => string }) { const [patient, setPatient] = useState(patients[0].name), [specialty, setSpecialty] = useState('Clínica geral'), [professional, setProfessional] = useState('Dra. Helena Costa'), [time, setTime] = useState('11:20'), [priority, setPriority] = useState<'Normal' | 'Prioridade'>('Normal'), [error, setError] = useState(''); function save(e: FormEvent) { e.preventDefault(); setError(submit({ patient, specialty, professional, time, priority })) } return <Modal title="Novo agendamento" text="Preencha os dados da consulta" close={close}><form className="form-grid" onSubmit={save}><label className="full">Paciente<select value={patient} onChange={e => setPatient(e.target.value)}>{patients.map(p => <option key={p.id}>{p.name}</option>)}</select></label><label>Especialidade<select value={specialty} onChange={e => setSpecialty(e.target.value)}><option>Clínica geral</option><option>Pediatria</option><option>Cardiologia</option></select></label><label>Profissional<select value={professional} onChange={e => setProfessional(e.target.value)}><option>Dra. Helena Costa</option><option>Dr. Rafael Mendes</option></select></label><label>Data<input type="date" defaultValue="2024-09-18" /></label><label>Horário<select value={time} onChange={e => setTime(e.target.value)}><option>10:40</option><option>11:20</option><option>13:00</option><option>14:20</option></select></label><label className="full">Prioridade<select value={priority} onChange={e => setPriority(e.target.value as 'Normal' | 'Prioridade')}><option>Normal</option><option>Prioridade</option></select></label>{error && <p className="form-error full">{error}</p>}<ModalActions close={close} label="Confirmar agendamento" /></form></Modal> }
-function PatientModal({ close, submit }: { close: () => void; submit: (p: Omit<Patient, 'id' | 'lastVisit'>) => void }) { const [name, setName] = useState(''), [cpf, setCpf] = useState(''), [birth, setBirth] = useState(''), [phone, setPhone] = useState(''); function save(e: FormEvent) { e.preventDefault(); submit({ name, cpf, birth, phone }) } return <Modal title="Cadastrar paciente" text="Dados básicos do cadastro" close={close}><form className="form-grid" onSubmit={save}><label className="full">Nome completo<input required value={name} onChange={e => setName(e.target.value)} placeholder="Digite o nome completo" /></label><label>CPF<input required value={cpf} onChange={e => setCpf(e.target.value)} placeholder="000.000.000-00" /></label><label>Nascimento<input required value={birth} onChange={e => setBirth(e.target.value)} placeholder="dd/mm/aaaa" /></label><label className="full">Telefone<input required value={phone} onChange={e => setPhone(e.target.value)} placeholder="(00) 00000-0000" /></label><div className="privacy-note full"><ShieldCheck size={17} /> Use apenas dados fictícios nesta demonstração.</div><ModalActions close={close} label="Salvar paciente" /></form></Modal> }
-function PatientDrawer({ patient, close, schedule }: { patient: Patient; close: () => void; schedule: () => void }) { return <div className="drawer-backdrop" onClick={close}><aside className="drawer" onClick={e => e.stopPropagation()}><button className="icon-button drawer-close" onClick={close}><X size={20} /></button><div className="patient-hero"><Avatar name={patient.name} tone="blue" large /><h2>{patient.name}</h2><p>Cadastro ativo · dados atualizados</p></div><div className="patient-data"><span><small>CPF</small><strong>{patient.cpf}</strong></span><span><small>Nascimento</small><strong>{patient.birth}</strong></span><span><small>Telefone</small><strong>{patient.phone}</strong></span><span><small>Último atendimento</small><strong>{patient.lastVisit}</strong></span></div><h3>Histórico recente</h3><div className="history"><Stethoscope size={18} /><span><strong>Consulta em Clínica geral</strong><small>18 set, 2024 · Dra. Helena Costa</small></span><Badge text="Concluído" tone="green" /></div><button className="primary-button drawer-action" onClick={schedule}><Plus size={17} /> Agendar nova consulta</button></aside></div> }
-function Confirm({ appointment, close, confirm }: { appointment: Appointment; close: () => void; confirm: () => void }) { return <div className="modal-backdrop" onClick={close}><div className="confirm" onClick={e => e.stopPropagation()}><span><X size={22} /></span><h2>Cancelar agendamento?</h2><p>A consulta de <strong>{appointment.patient}</strong>, às {appointment.time}, será cancelada e registrada no histórico.</p><div className="modal-actions"><button className="secondary-button" onClick={close}>Voltar</button><button className="danger-button" onClick={confirm}>Cancelar consulta</button></div></div></div> }
-
-function Modal({ title, text, close, children }: { title: string; text: string; close: () => void; children: ReactNode }) { return <div className="modal-backdrop" onClick={close}><div className="modal" onClick={e => e.stopPropagation()}><div className="modal-head"><div><p className="eyebrow">SAÚDE CONECTA</p><h2>{title}</h2><span>{text}</span></div><button className="icon-button" onClick={close}><X size={19} /></button></div>{children}</div></div> }
-function ModalActions({ close, label }: { close: () => void; label: string }) { return <div className="modal-actions full"><button type="button" className="secondary-button" onClick={close}>Cancelar</button><button className="primary-button" type="submit"><Check size={17} />{label}</button></div> }
-function Avatar({ name, tone, large }: { name: string; tone: string; large?: boolean }) { return <span className={`avatar ${tone} ${large ? 'large' : ''}`}>{name.split(' ').filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase()}</span> }
-function Badge({ text, tone }: { text: string; tone: string }) { return <span className={`badge ${tone}`}><i />{text}</span> }
-function Stat({ icon, label, value, text, tone }: { icon: ReactNode; label: string; value: string; text: string; tone: string }) { return <article className="stat-card"><span className={`stat-icon ${tone}`}>{icon}</span><span>{label}</span><strong>{value}</strong><small>{text}</small></article> }
-function PanelHead({ title, text, action }: { title: string; text: string; action?: ReactNode }) { return <div className="panel-head"><div><h2>{title}</h2><p>{text}</p></div>{action}</div> }
-function SearchBox({ value, set, placeholder }: { value: string; set: (v: string) => void; placeholder: string }) { return <label className="search-box"><Search size={18} /><input value={value} onChange={e => set(e.target.value)} placeholder={placeholder} /></label> }
-function Notice({ tone, title, text }: { tone: string; title: string; text: string }) { return <article className="notice"><i className={tone} /><span><strong>{title}</strong><small>{text}</small></span></article> }
-function ActivityRow({ icon, title, text, time, tone }: { icon: ReactNode; title: string; text: string; time: string; tone: string }) { return <article className="activity-row"><span className={tone}>{icon}</span><div><strong>{title}</strong><small>{text}</small></div><time>{time}</time></article> }
-function Bar({ label, value, tone }: { label: string; value: number; tone: string }) { return <div className="bar"><span><small>{label}</small><strong>{value}%</strong></span><div><i className={tone} style={{ width: `${value}%` }} /></div></div> }
-function Chart({ label, value, total }: { label: string; value: number; total: string }) { return <div className="chart"><span>{label}</span><div><i style={{ width: `${value}%` }} /></div><strong>{total}</strong></div> }
-function Empty({ icon, title, text }: { icon: ReactNode; title: string; text: string }) { return <div className="empty"><span>{icon}</span><strong>{title}</strong><p>{text}</p></div> }
-function statusTone(status: string) { return ({ Agendado: 'blue', Confirmado: 'green', Aguardando: 'amber', 'Em atendimento': 'purple', Finalizado: 'neutral', Cancelado: 'red' } as Record<string, string>)[status] ?? 'neutral' }
-function subtitle(section: Section) { return ({ 'Visão geral': 'Acompanhe os atendimentos e a operação da unidade.', 'Agenda médica': 'Organize horários, profissionais e status dos atendimentos.', 'Fila de atendimento': 'Acompanhe prioridades e tempo de espera em tempo real.', Pacientes: 'Consulte cadastros e históricos com segurança.', Profissionais: 'Veja a escala e a disponibilidade da equipe.', Encaminhamentos: 'Acompanhe solicitações entre especialidades.', Relatórios: 'Analise os indicadores de desempenho da unidade.' })[section] }
-
-export default App
